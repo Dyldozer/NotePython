@@ -1,27 +1,27 @@
 #Requires AutoHotkey v2.0
 
-Ping(host, timeout := 1000) {
-    result := {Success: false, TTL: 0, Time: -1, Address: ""}
-    try {
-        wmi := ComObjGet("winmgmts:\\.\root\cimv2")
-        query := "SELECT * FROM Win32_PingStatus WHERE Address='" host "' AND Timeout=" timeout
-        for item in wmi.ExecQuery(query) {
-            ; StatusCode is 0 on success, and empty if the name can't be resolved
-            if (item.StatusCode != "" && item.StatusCode = 0) {
-                result.Success := true
-                result.TTL     := item.ResponseTimeToLive
-                result.Time    := item.ResponseTime      ; in ms
-                result.Address := item.ProtocolAddress   ; resolved IP
-            }
-            break
-        }
-    }
-    return result
+MyGui := Gui("+AlwaysOnTop", "Main Window")
+MyGui.Add("Button", "w200", "Show Message").OnEvent("Click", ShowMsg)
+MyGui.Show("w400 h250")
+
+ShowMsg(*) {
+    result := GuiMsgBox(MyGui, "Do you want to continue?", "Confirm", "YesNo Icon?")
+    ToolTip("You picked: " result)
 }
 
-; Example
-r := Ping("8.8.8.8")
-if r.Success
-    MsgBox "Reply from " r.Address "`nTime: " r.Time " ms`nTTL: " r.TTL
-else
-    MsgBox "Ping failed"
+; Shows a MsgBox that's owned by the GUI and centered over it
+GuiMsgBox(guiObj, text, title := A_ScriptName, options := "") {
+    SetTimer(CenterIt, -1)   ; runs once, while the MsgBox is open
+    return MsgBox(text, title, options " Owner" guiObj.Hwnd)
+
+    CenterIt() {
+        ; Find this script's MsgBox (dialog class #32770) by its title
+        if !(hwnd := WinWait(title " ahk_class #32770 ahk_pid " ProcessExist(), , 2))
+            return
+        if WinGetMinMax(guiObj.Hwnd) = -1   ; GUI minimized: leave the box where it is
+            return
+        WinGetPos(&gx, &gy, &gw, &gh, guiObj.Hwnd)
+        WinGetPos(, , &mw, &mh, hwnd)
+        WinMove(gx + (gw - mw) // 2, gy + (gh - mh) // 2, , , hwnd)
+    }
+}
