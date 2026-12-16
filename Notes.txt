@@ -1,27 +1,77 @@
 #Requires AutoHotkey v2.0
 
-MyGui := Gui("+AlwaysOnTop", "Main Window")
-MyGui.Add("Button", "w200", "Show Message").OnEvent("Click", ShowMsg)
-MyGui.Show("w400 h250")
+class Pinger {
+    static wmi := "", sink := "", busy := false, running := false
+    static address := "", callback := "", timer := ""
 
-ShowMsg(*) {
-    result := GuiMsgBox(MyGui, "Do you want to continue?", "Confirm", "YesNo Icon?")
-    ToolTip("You picked: " result)
+    static Start(address, callback, interval := 1000) {
+        if !this.wmi {
+            this.wmi := ComObjGet("winmgmts:\\.\root\cimv2")
+            this.sink := ComObject("WbemScripting.SWbemSink")
+            ComObjConnect(this.sink, this)
+            this.timer := ObjBindMethod(this, "Tick")
+        }
+        this.address := address
+        this.callback := callback
+        this.running := true
+        SetTimer(this.timer, interval)
+        this.Tick()
+    }
+
+    static Stop() {
+        this.running := false
+        if this.timer
+            SetTimer(this.timer, 0)
+    }
+
+    static Tick() {
+        if this.busy            ; don't stack up pings
+            return
+        this.busy := true
+        try
+            this.wmi.ExecQueryAsync(this.sink,
+                "SELECT * FROM Win32_PingStatus WHERE Address='"
+                . this.address . "' AND Timeout=1000")
+        catch {
+            this.busy := false
+            throw
+        }
+    }
+
+    ; Called by WMI when a result arrives
+    static OnObjectReady(result, *) {
+        if !this.running || result.Address != this.address
+            return
+        ok := (result.StatusCode == 0)
+        this.callback.Call(ok, ok ? result.ResponseTime : "")
+    }
+
+    ; Called by WMI when the query finishes
+    static OnCompleted(*) {
+        this.busy := false
+    }
 }
 
-; Shows a MsgBox that's owned by the GUI and centered over it
-GuiMsgBox(guiObj, text, title := A_ScriptName, options := "") {
-    SetTimer(CenterIt, -1)   ; runs once, while the MsgBox is open
-    return MsgBox(text, title, options " Owner" guiObj.Hwnd)
+g := Gui(, "Ping test")
+ipEdit := g.AddEdit("w200", "192.168.1.1")
+status := g.AddText("w200", "Idle")
+g.AddButton("w95", "Start").OnEvent("Click", StartPing)
+g.AddButton("x+10 w95", "Stop").OnEvent("Click", StopPing)
+g.OnEvent("Close", (*) => ExitApp())
+g.Show()
 
-    CenterIt() {
-        ; Find this script's MsgBox (dialog class #32770) by its title
-        if !(hwnd := WinWait(title " ahk_class #32770 ahk_pid " ProcessExist(), , 2))
-            return
-        if WinGetMinMax(guiObj.Hwnd) = -1   ; GUI minimized: leave the box where it is
-            return
-        WinGetPos(&gx, &gy, &gw, &gh, guiObj.Hwnd)
-        WinGetPos(, , &mw, &mh, hwnd)
-        WinMove(gx + (gw - mw) // 2, gy + (gh - mh) // 2, , , hwnd)
-    }
+StartPing(*) {
+    status.Text := "Pinging..."
+    Pinger.Start(Trim(ipEdit.Value), ShowResult)
+}
+
+StopPing(*) {
+    Pinger.Stop()
+    status.Text := "Stopped"
+}
+
+ShowResult(ok, ms) {
+    status.Text := ok ? "Online (" ms " ms)" : "No reply"
+    ; if ok
+    ;     Pinger.Stop()   ; stop once the static IP is up
 }
