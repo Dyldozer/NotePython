@@ -1,20 +1,237 @@
-SMARTSHEET CHECK 2026-12-27 14:07 Site: app.smartsheet.com == Page =s Frames readable: 1, not readable: O Canvases: 1 (1763x729) table: tr: td: [role=grid]: 0 [role=treegrid]: 0 [role=row]: 0 [role=gridcell]: [role=columnheader]: 17 [aria-rowcount]: 0 Tall scroll areas:
-Most repeated elements: 352
-path
-259
-gvg
-div.sds-button-icon-before.css-bm99f
-148
-130
-span.css-vv93my
-128
-div
-button.lodestar--focus-using-before.css-99o99fq
-112
-98 g 63 div.css-x3999q 57 div.sds--toolbar-separator.csg-gculac 57 div.css-999q990 36 span.sds-button-content.cas-m9pavg 34 div.flyoutTarget.tooltipTarget 28 div.ursa.ursa-light 27 span. css-9kqcwf 25 button.button.toolbarButtor 19 span 19 button.lodestar--focus-using-before.c53-a999ww 19 div. sds-button-icon-before.css-9x99brj 19 div.sds-button-icon-after.css-9dk9c9y 15 ect 15 button. lodestar--focus-using-before.css-suwduw 13 div.toolbarSection 12 span.css-zrj999 12 pan. css-9djypra
-11 button.css-9vru999.lodestar--focus-using-before.css-9gtosmg == Select all + copy ==
-Text on clipboard: 28 characters HTML n clipboard: yes Rows: 1
-Columns in first row: 1
-rows: 1 of 1 copied values are also readable in the page First Middle rows: 1 of I copied values are also readable in the page Last rows: 1 of 1 copied values are also readable in the page Shape of the first rows:
-1: aaaaaa.aaaaaaaagaaaaaaaa
-I
+#Requires AutoHotkey v2.0 64-bit
+#SingleInstance Force
+#Include %A_LineFile%\..\WebManipLib.ahk
+
+/************************************************************************
+ * Smartsheet Check: finds out how the data of an open sheet can be read.
+ *   1. Open your sheet here (sign in if asked) and wait until it has loaded.
+ *   2. Click the row number 1 at the far left of the sheet once, so the whole first row is selected.
+ *   3. Click "Check this page" and leave the keyboard and mouse alone until the report shows.
+ * It only moves, selects and copies; nothing in the sheet is changed, and your clipboard is put back.
+ * NEVER send Space here: in Smartsheet it erases the selected cell. In the report, letters are shown as A/a and digits as 9.
+ ***********************************************************************/
+
+START_URL := 'https://app.smartsheet.com'
+
+; Ways to select everything, tried in this order. Movement keys only.
+WAYS := [
+	{name: 'Row 1 clicked, then Ctrl+Shift+Down', keys: ['^+{Down}']},
+	{name: 'Ctrl+Home, Ctrl+Shift+Down, Ctrl+Shift+Right', keys: ['^{Home}', '^+{Down}', '^+{Right}']},
+	{name: 'Ctrl+Home, Ctrl+Shift+End', keys: ['^{Home}', '^+{End}']},
+]
+
+chk := SmartsheetCheck(START_URL)
+
+class SmartsheetCheck {
+	__New(url) {
+		g := this.gui := Gui('+Resize -DPIScale', 'Smartsheet Check')
+		g.SetFont('s9', 'Segoe UI')
+		g.OnEvent('Close', (*) => ExitApp())
+		this.S := (n) => Round(n * A_ScreenDPI / 96)
+		this.urlBox := g.Add('Edit', '', url)
+		this.goBtn := g.Add('Button', 'Default', 'Go')
+		this.goBtn.OnEvent('Click', (*) => this.wm.Navigate(this.urlBox.Value, false))
+		this.checkBtn := g.Add('Button', '', 'Check this page')
+		this.checkBtn.OnEvent('Click', (*) => this.Run())
+		g.OnEvent('Size', (gui, minMax, w, h) => minMax != -1 && this.Layout(w, h))
+		g.Show('w' this.S.Call(1300) ' h' this.S.Call(800))
+		this.wm := WebManip(g.Hwnd, {url: url})
+		this.wm.OnNavigated := (*) => this.urlBox.Value := this.wm.Url
+		g.GetClientPos(, , &w, &h)
+		this.Layout(w, h)
+	}
+
+	Layout(w, h) {
+		S := this.S, m := S(6), bh := S(26)
+		this.checkBtn.Move(w - m - S(130), m, S(130), bh)
+		this.goBtn.Move(w - 2 * m - S(180), m, S(50), bh)
+		this.urlBox.Move(m, m + S(1), w - 4 * m - S(180), bh - S(2))
+		if this.HasOwnProp('wm')
+			this.wm.SetBounds(0, bh + 2 * m, w, h - bh - 2 * m)
+	}
+
+	Run() {
+		this.checkBtn.Enabled := false
+		try
+			this.ShowReport(this.Report())
+		catch as e
+			MsgBox('The check stopped:`n`n' e.Message, 'Smartsheet Check', 'Icon!')
+		this.checkBtn.Enabled := true
+	}
+
+	Report() {
+		out := 'SMARTSHEET CHECK ' FormatTime(, 'yyyy-MM-dd HH:mm') '`nSite: ' WebManip._Host(this.wm.Url) '`n`n== Page ==`n'
+		out .= this.wm.JS(SmartsheetCheck.PAGE_JS) '`nColumn headings:'
+		for h in this.wm.JS(SmartsheetCheck.HEAD_JS)
+			out .= '`n   ' A_Index ': ' SmartsheetCheck.Mask(h['text']) '  <' h['tag'] '> ' h['attrs']
+		out .= '`n`n== Select + copy ==`n'
+		rows := [], best := 0, saved := ClipboardAll()
+		try {
+			for way in WAYS {
+				copied := this.CopyGrid(way.keys)
+				out .= way.name ':`n   ' StrLen(copied.text) ' characters, HTML ' (copied.html = '' ? 'no' : 'yes, '
+					. SmartsheetCheck.Count(copied.html, '<tr') ' rows and ' SmartsheetCheck.Count(copied.html, '<td') ' cells')
+				if Trim(copied.text, ' `t`r`n') = '' {
+					out .= ', no text`n'
+					continue
+				}
+				try {
+					got := SmartsheetCheck.ParseTabs(copied.text)
+					out .= ', text ' got.Length ' rows x ' got[1].Length ' columns`n'
+					if got.Length * got[1].Length > best
+						best := got.Length * got[1].Length, rows := got
+				} catch as e
+					out .= ', text could not be split: ' e.Message '`n'
+			}
+		} finally
+			A_Clipboard := saved
+		if !best
+			return out '`nNothing usable was copied.'
+		out .= '`nBest result: ' rows.Length ' rows x ' rows[1].Length ' columns`n'
+		for name, first in Map('1 First', 1, '2 Middle', Max(1, rows.Length // 2), '3 Last', Max(1, rows.Length - 2)) {
+			vals := []
+			loop Min(3, rows.Length - first + 1)
+				for v in rows[first + A_Index - 1]
+					if StrLen(v := Trim(RegExReplace(v, '\s+', ' '))) >= 4 && vals.Length < 40
+						vals.Push(SubStr(v, 1, 40))
+			found := vals.Length ? this.wm.JS(StrReplace(SmartsheetCheck.FIND_JS, '__VALS__', JSON.Stringify(vals))) : 0
+			out .= SubStr(name, 3) ' rows: ' found ' of ' vals.Length ' copied values are also readable in the page`n'
+		}
+		out .= '`nShape of the first rows:`n'
+		loop Min(4, rows.Length) {
+			line := A_Index ': '
+			for v in rows[A_Index]
+				line .= (A_Index > 1 ? ' | ' : '') SmartsheetCheck.Mask(v)
+			out .= line '`n'
+		}
+		return out
+	}
+
+	/** Presses the keys, then copies. Returns {text, html}. */
+	CopyGrid(keys) {
+		A_Clipboard := ''
+		all := keys.Clone(), all.Push('^c')
+		for k in all {
+			WinActivate(this.gui)
+			if !WinWaitActive(this.gui, , 2)
+				throw Error('The window could not be brought to the front.')
+			this.wm.PressKeys('', k)
+			Sleep(700)
+		}
+		ClipWait(8)
+		Sleep(300)
+		return {text: A_Clipboard, html: SmartsheetCheck.ClipHtml()}
+	}
+
+	/** The HTML on the clipboard, '' if there is none. */
+	static ClipHtml() {
+		fmt := DllCall('RegisterClipboardFormat', 'str', 'HTML Format', 'uint')
+		if !DllCall('IsClipboardFormatAvailable', 'uint', fmt) || !DllCall('OpenClipboard', 'ptr', A_ScriptHwnd)
+			return ''
+		try {
+			if !(h := DllCall('GetClipboardData', 'uint', fmt, 'ptr')) || !(p := DllCall('GlobalLock', 'ptr', h, 'ptr'))
+				return ''
+			html := StrGet(p, 'UTF-8')
+			DllCall('GlobalUnlock', 'ptr', h)
+			return html
+		} finally
+			DllCall('CloseClipboard')
+	}
+
+	static Count(text, part) {
+		StrReplace(text, part, , false, &n)
+		return n
+	}
+
+	ShowReport(text) {
+		dir := A_ScriptDir '\Results'   ; ignored by git
+		DirCreate(dir)
+		path := dir '\smartsheet_check.txt'
+		try FileDelete(path)
+		FileAppend(text, path, 'UTF-8')
+		r := Gui('+Owner' this.gui.Hwnd, 'Report')
+		r.SetFont('s9', 'Consolas')
+		r.Add('Edit', 'w760 r32 ReadOnly HScroll', text)
+		b := r.Add('Button', 'w140', 'Copy report')
+		b.OnEvent('Click', (*) => (A_Clipboard := text, b.Text := 'Copied'))
+		r.Show()
+	}
+
+	/** Splits copied cells (tab-separated, quoted when they hold line breaks) into an Array of Arrays. */
+	static ParseTabs(text) {
+		text := RTrim(StrReplace(text, '`r`n', '`n'), '`n')
+		rows := [], row := [], pos := 1
+		loop {
+			if !RegExMatch(text, '\G(?:"((?:[^"]++|"")*+)"(?=\t|\n|$)|([^\t\n]*+))(\t|\n|$)', &m, pos)
+				throw Error('unexpected text near character ' pos)
+			row.Push(SubStr(m[0], 1, 1) = '"' && m[1] != '' ? StrReplace(m[1], '""', '"') : m[2])
+			pos += m.Len
+			if m[3] != '`t' {
+				rows.Push(row), row := []
+				if m[3] = ''
+					return rows
+			}
+		}
+	}
+
+	static Mask(v) {
+		v := RegExReplace(SubStr(RegExReplace(v, '\s+', ' '), 1, 24), '\d', '9')
+		return RegExReplace(RegExReplace(v, '\p{Lu}', 'A'), '\p{Ll}', 'a')
+	}
+
+	; every document that can be read: the page and its same-site frames
+	static DOCS_JS := '
+	(
+		const docs = [], blocked = [];
+		(function walk(d) {
+			docs.push(d);
+			for (const f of d.querySelectorAll('iframe,frame')) {
+				let c = null; try { c = f.contentDocument; } catch (e) {}
+				if (c) walk(c); else blocked.push(f);
+			}
+		})(document);
+		const all = s => docs.flatMap(d => Array.from(d.querySelectorAll(s)));
+	)'
+
+	; structure only: counts, sizes and class names, no text
+	static PAGE_JS := '(() => {' SmartsheetCheck.DOCS_JS '
+	(
+
+		const out = [];
+		out.push('Frames readable: ' + (docs.length - 1) + ', not readable: ' + blocked.length);
+		const cv = all('canvas').map(c => c.clientWidth + 'x' + c.clientHeight);
+		out.push('Canvases: ' + cv.length + (cv.length ? ' (' + cv.slice(0, 8).join(', ') + ')' : ''));
+		for (const s of ['table', 'tr', 'td', '[role=grid]', '[role=treegrid]', '[role=row]', '[role=gridcell]', '[role=columnheader]', '[aria-rowcount]'])
+			out.push(s + ': ' + all(s).length);
+		const rc = all('[aria-rowcount]').map(e => e.getAttribute('aria-rowcount'));
+		if (rc.length) out.push('aria-rowcount values: ' + rc.slice(0, 5).join(', '));
+		const sc = all('div').filter(e => e.scrollHeight > e.clientHeight + 200 && e.clientHeight > 200);
+		out.push('Tall scroll areas: ' + sc.slice(0, 5).map(e => e.clientHeight + ' of ' + e.scrollHeight).join(', '));
+		const n = {};
+		for (const e of all('body *')) {
+			const c = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0, 3).join('.') : '';
+			const k = (e.tagName.toLowerCase() + (c ? '.' + c : '')).replace(/\d/g, '9');
+			n[k] = (n[k] || 0) + 1;
+		}
+		out.push('Most repeated elements:');
+		Object.entries(n).sort((a, b) => b[1] - a[1]).slice(0, 25).forEach(([k, v]) => out.push('  ' + v + '  ' + k));
+		return out.join('\n');
+	})()
+	)'
+
+	static HEAD_JS := '(() => {' SmartsheetCheck.DOCS_JS '
+	(
+
+		return all('[role=columnheader]').map(e => ({ text: (e.textContent || e.getAttribute('aria-label') || '').trim(),
+			tag: e.tagName.toLowerCase(), attrs: e.getAttributeNames().join(' ') }));
+	})()
+	)'
+
+	static FIND_JS := '(() => {' SmartsheetCheck.DOCS_JS '
+	(
+
+		const text = docs.map(d => (d.body ? d.body.textContent : '') || '').join(' ').replace(/\s+/g, ' ');
+		return __VALS__.filter(v => text.includes(v)).length;
+	})()
+	)'
+}
