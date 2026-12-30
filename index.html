@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Channel Lineup Generator</title>
+<style>
+  :root { --navy:#0b2f53; --blue:#0073d1; --line:#cfd6dd; --band:#e8e8e8; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:14px/1.4 "Open Sans","Segoe UI",Arial,sans-serif; color:#111; background:#d9dee3; }
+  button, input, textarea { font:inherit; color:inherit; }
+  .app { display:grid; grid-template-columns:400px minmax(0,1fr); height:100vh; }
+
+  /* ---------- editor ---------- */
+  .editor { background:#fff; border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  .editor h1 { font-size:18px; margin:0; padding:16px 20px 12px; color:var(--navy); }
+  .settings { padding:0 20px 16px; display:grid; gap:12px; border-bottom:1px solid var(--line); }
+  .field { display:grid; gap:4px; }
+  .field > span, legend { font-weight:600; font-size:13px; padding:0; }
+  input[type=text], textarea { width:100%; padding:7px 9px; border:1px solid #aab4be; border-radius:4px; background:#fff; }
+  :focus-visible { outline:2px solid var(--blue); outline-offset:1px; }
+  fieldset { border:0; margin:0; padding:0; }
+  .choices { display:flex; gap:18px; margin-top:4px; }
+  .btn { padding:7px 12px; border:1px solid #aab4be; border-radius:4px; background:#fff; cursor:pointer; white-space:nowrap; }
+  .btn:hover { background:#f1f5f8; }
+  .btn.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
+  .btn.primary:hover { background:#005fae; }
+  .link { border:0; background:none; padding:0; color:#005fae; font-size:12px; text-decoration:underline; cursor:pointer; }
+  .row { display:flex; gap:12px; align-items:center; }
+  .bar { padding:12px 20px; display:flex; gap:8px; align-items:center; }
+  .bar > div { margin-right:auto; }
+  .bar strong { display:block; }
+  .list { flex:1; overflow:auto; min-height:0; padding:0 20px; }
+  .item { display:grid; grid-template-columns:58px 56px minmax(0,1fr) 30px; gap:6px; align-items:center; padding:4px 0; }
+  .item input { padding:5px 7px; }
+  .slot { height:32px; padding:2px; border:1px solid var(--line); border-radius:4px; background:#fff; cursor:pointer; display:grid; place-items:center; overflow:hidden; }
+  .slot img { max-width:50px; max-height:26px; display:block; }
+  .slot.empty { border-style:dashed; border-color:#8795a3; font-size:11px; color:#44525f; }
+  .del { border:0; background:none; font-size:18px; color:#5b6875; cursor:pointer; height:30px; }
+  .actions { padding:12px 20px; border-top:1px solid var(--line); display:flex; gap:8px; }
+  .actions .primary { margin-left:auto; }
+
+  dialog { width:min(520px,calc(100vw - 32px)); border:1px solid var(--line); border-radius:8px; padding:20px; }
+  dialog::backdrop { background:#0006; }
+  dialog h2 { margin:0 0 6px; font-size:18px; color:var(--navy); }
+  dialog p { margin:0 0 10px; }
+  dialog textarea { height:240px; resize:vertical; display:block; }
+  #pasteMsg { min-height:20px; margin:8px 0; color:#a3201a; }
+  .right { justify-content:flex-end; gap:8px; }
+
+  /* ---------- printed page: US Letter at 96dpi ---------- */
+  .stage { overflow:auto; padding:24px; }
+  .page { --cols:2; --rows:30; --logo:62px; --num:46px; --fs:12.5px; --lh:24px;
+    width:816px; height:1056px; margin:0 auto 24px; padding:34px 36px 24px; background:#fff; display:flex; flex-direction:column; box-shadow:0 2px 10px #0003; }
+  .cols3 .page { --cols:3; --rows:20; --logo:66px; --num:38px; --fs:12px; --lh:37px; }
+  .brand { height:29px; font-size:29px; line-height:1; font-weight:700; letter-spacing:-1px; color:var(--navy); }
+  .brand img { height:100%; max-width:100%; object-fit:contain; object-position:left; display:block; }
+  .brand i { display:inline-block; border-left:10px solid var(--blue); border-block:7px solid transparent; margin-left:2px; }
+  .page h2 { font:700 15px/1.3 Arial,sans-serif; margin:8px 0 2px; min-height:19px; overflow-wrap:anywhere; }
+  .count { font-weight:600; font-size:12px; margin-bottom:10px; }
+  .heads, .grid { display:grid; column-gap:16px; grid-template-columns:repeat(var(--cols),minmax(0,1fr)); }
+  .head { border:1px solid var(--line); border-bottom:0; border-radius:6px 6px 0 0; font-weight:600; font-size:12px; padding:5px 0; }
+  .head, .ch { display:grid; grid-template-columns:var(--logo) var(--num) minmax(0,1fr); align-items:center; column-gap:8px; }
+  .head span:nth-child(2), .num { text-align:center; }
+  .grid { flex:1; min-height:0; grid-auto-flow:column; grid-template-rows:repeat(var(--rows),minmax(0,1fr)); }
+  .ch { font-size:var(--fs); min-height:0; }
+  .ch.band { background:var(--band); }
+  .ch img { justify-self:center; max-width:calc(var(--logo) - 8px); max-height:var(--lh); display:block; }
+  .name { line-height:1.1; padding-right:4px; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .cols3 .name { -webkit-line-clamp:3; }
+  .foot { display:flex; justify-content:space-between; font-size:10.5px; color:#444; padding-top:8px; }
+
+  @page { size:letter; margin:0; }
+  @media print {
+    body { background:#fff; }
+    .editor, dialog { display:none; }
+    .app { display:block; height:auto; }
+    .stage { padding:0; overflow:visible; }
+    .page { height:1055px; margin:0; box-shadow:none; break-after:page; break-inside:avoid; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .page:last-child { break-after:auto; }
+  }
+  @media screen and (max-width:900px) { .app { grid-template-columns:minmax(0,1fr); height:auto; } .list { max-height:320px; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="editor" aria-label="Lineup editor">
+    <h1>Channel Lineup Generator</h1>
+    <div class="settings">
+      <label class="field"><span>Lineup title</span><input type="text" id="title"></label>
+      <label class="field"><span>Address or property name</span><input type="text" id="address" placeholder="123 Main Street, Anytown, CO 80000"></label>
+      <div class="row"><button class="btn" id="headerLogo">Change header logo</button><button class="link" id="resetHeader" hidden>Use default</button></div>
+      <fieldset>
+        <legend>Page layout (60 channels)</legend>
+        <div class="choices">
+          <label><input type="radio" name="cols" value="2"> 2 columns of 30</label>
+          <label><input type="radio" name="cols" value="3"> 3 columns of 20</label>
+        </div>
+      </fieldset>
+    </div>
+    <div class="bar">
+      <div><strong id="summary"></strong><button class="link" id="sort">Sort by number</button></div>
+      <button class="btn" id="paste">Paste list</button><button class="btn" id="add">Add channel</button>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="actions"><button class="btn" id="save">Save</button><button class="btn" id="open">Open</button><button class="btn primary" id="print">Print or save PDF</button></div>
+  </section>
+  <main class="stage" id="stage" aria-label="Page preview"></main>
+</div>
+
+<dialog id="pasteDlg" aria-labelledby="pasteTitle">
+  <h2 id="pasteTitle">Paste list</h2>
+  <p>One channel per line, number then name. You can copy two columns straight from Excel.</p>
+  <textarea id="pasteText" aria-label="Channel list" placeholder="3   KREX - CBS&#10;6   KRMJ - PBS&#10;7   KFQX - FOX"></textarea>
+  <div id="pasteMsg" role="alert"></div>
+  <div class="row right">
+    <button class="btn" id="pasteCancel">Cancel</button>
+    <button class="btn" id="pasteAdd">Add to list</button>
+    <button class="btn primary" id="pasteReplace">Replace list</button>
+  </div>
+</dialog>
+
+<input type="file" id="imageFile" accept="image/*" hidden>
+<input type="file" id="lineupFile" accept=".json,application/json" hidden>
+
+<script>
+"use strict";
+const PER_PAGE = 60;
+const $ = id => document.getElementById(id);
+
+// Starting channels, in the order used on the original Spectrum sheet.
+const START = `3 KREX - CBS
+6 KRMJ - PBS
+7 KFQX - FOX
+9 KKCO - NBC
+10 KJCT - ABC
+195 KRMJ - PBS Kids
+503 KREX - CBS
+506 KRMJ - PBS
+507 KFQX - FOX
+509 KKCO - NBC
+510 KJCT - ABC
+4 KGBY - COZI TV
+12 TBS
+13 KJCT - The CW
+14 Univisión
+15 UniMás
+16 KGJT - MyTV
+17 TBN
+18 KKCO - Telemundo`;
+
+let state = { title: "HD Channel Lineup for:", address: "", headerLogo: "", cols: 2, channels: parseList(START).channels };
+let cells = [];        // preview cells, same order as state.channels
+let dirty = false;     // unsaved changes?
+let onImage = null;    // what to do with the next image picked
+
+/* ---------- helpers ---------- */
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function img(src) { const i = el("img"); i.src = src; i.alt = ""; return i; }
+const key = name => name.trim().toLowerCase();
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const heading = () => `${state.title} ${state.address}`.trim();
+
+/* ---------- drawing ---------- */
+function drawSettings() {
+  $("title").value = state.title;
+  $("address").value = state.address;
+  document.querySelector(`input[name=cols][value="${state.cols}"]`).checked = true;
+  $("resetHeader").hidden = !state.headerLogo;
+}
+
+function drawList() {
+  const items = state.channels.map((c, i) => {
+    const row = el("div", "item");
+    row.dataset.i = i;
+    const label = c.name || `channel ${c.num}`;
+    const slot = el("button", "slot" + (c.logo ? "" : " empty"), c.logo ? null : "+ Logo");
+    if (c.logo) { slot.append(img(c.logo)); slot.title = "Click to change. Press Delete to remove."; }
+    slot.setAttribute("aria-label", `${c.logo ? "Change" : "Add"} logo for ${label}`);
+    const num = el("input"); num.type = "text"; num.value = c.num; num.dataset.f = "num";
+    num.setAttribute("aria-label", "Channel number");
+    const name = el("input"); name.type = "text"; name.value = c.name; name.dataset.f = "name";
+    name.setAttribute("aria-label", "Channel name");
+    const del = el("button", "del", "×");
+    del.setAttribute("aria-label", `Remove ${label}`);
+    row.append(slot, num, name, del);
+    return row;
+  });
+  const top = $("list").scrollTop;
+  $("list").replaceChildren(...items);
+  $("list").scrollTop = top;
+}
+
+function drawPages() {
+  const n = state.channels.length;
+  const total = Math.max(1, Math.ceil(n / PER_PAGE));
+  const rows = PER_PAGE / state.cols;
+  cells = [];
+  const pages = [];
+  for (let p = 0; p < total; p++) {
+    const chunk = state.channels.slice(p * PER_PAGE, (p + 1) * PER_PAGE);
+    const page = el("article", "page");
+    const brand = el("div", "brand", state.headerLogo ? null : "Spectrum");
+    brand.append(state.headerLogo ? img(state.headerLogo) : el("i"));
+    const heads = el("div", "heads");
+    for (let c = 0; c < Math.max(1, Math.ceil(chunk.length / rows)); c++) {
+      const h = el("div", "head");
+      h.append(el("span"), el("span", "", "Ch. #"), el("span", "", "Channel Name"));
+      heads.append(h);
+    }
+    const grid = el("div", "grid");
+    chunk.forEach((c, i) => {
+      const ch = el("div", "ch" + (i % rows % 2 ? "" : " band"));
+      const num = el("span", "num", c.num), name = el("span", "name", c.name);
+      ch.append(c.logo ? img(c.logo) : el("span"), num, name);
+      cells.push({ num, name });
+      grid.append(ch);
+    });
+    const foot = el("div", "foot");
+    foot.append(el("span", "", "Channel lineup subject to change."), el("span", "", `Page ${p + 1} of ${total}`));
+    page.append(brand, el("h2", "", heading()), el("div", "count", `Displaying ${plural(n, "channel")}.`), heads, grid, foot);
+    pages.push(page);
+  }
+  const stage = $("stage"), top = stage.scrollTop;
+  stage.classList.toggle("cols3", state.cols === 3);
+  stage.replaceChildren(...pages);
+  stage.scrollTop = top;
+  $("summary").textContent = `${plural(n, "channel")}, ${plural(total, "page")}`;
+}
+
+function drawAll() { drawSettings(); drawList(); drawPages(); }
+function changed() { dirty = true; }
+
+/* ---------- text settings ---------- */
+for (const f of ["title", "address"]) {
+  $(f).addEventListener("input", e => {
+    state[f] = e.target.value;
+    document.querySelectorAll(".page h2").forEach(h => h.textContent = heading());
+    changed();
+  });
+}
+document.querySelectorAll("input[name=cols]").forEach(r => r.addEventListener("change", () => {
+  state.cols = Number(r.value); changed(); drawPages();
+}));
+
+/* ---------- channel list ---------- */
+const indexOf = node => Number(node.closest(".item").dataset.i);
+
+$("list").addEventListener("input", e => {
+  const f = e.target.dataset.f;
+  if (!f) return;
+  const i = indexOf(e.target);
+  state.channels[i][f] = e.target.value;
+  cells[i][f].textContent = e.target.value;
+  changed();
+});
+$("list").addEventListener("click", e => {
+  const del = e.target.closest(".del"), slot = e.target.closest(".slot");
+  if (del) {
+    const i = indexOf(del);
+    state.channels.splice(i, 1);
+    changed(); drawList(); drawPages();
+    const dels = $("list").querySelectorAll(".del");
+    if (dels.length) dels[Math.min(i, dels.length - 1)].focus({ preventScroll: true });
+  } else if (slot) {
+    const channel = state.channels[indexOf(slot)];
+    pickImage(320, 160, src => setLogo(channel, src));
+  }
+});
+$("list").addEventListener("keydown", e => {
+  if (e.key !== "Delete" || !e.target.matches(".slot:not(.empty)")) return;
+  const i = indexOf(e.target);
+  state.channels[i].logo = "";
+  changed(); drawList(); drawPages();
+  $("list").children[i].querySelector(".slot").focus();
+});
+$("add").addEventListener("click", () => {
+  state.channels.push({ num: "", name: "", logo: "" });
+  changed(); drawList(); drawPages();
+  $("list").lastElementChild.querySelector("input").focus();
+});
+$("sort").addEventListener("click", () => {
+  const value = c => c.num.trim() === "" || isNaN(c.num) ? Infinity : Number(c.num);
+  state.channels.sort((a, b) => { const x = value(a), y = value(b); return x === y ? 0 : x - y; });
+  changed(); drawList(); drawPages();
+});
+
+/* ---------- logos ---------- */
+// The same logo fills in every channel with the same name that has none yet.
+function setLogo(channel, src) {
+  channel.logo = src;
+  const k = key(channel.name);
+  if (k) for (const c of state.channels) if (!c.logo && key(c.name) === k) c.logo = src;
+  changed(); drawList(); drawPages();
+}
+function pickImage(maxW, maxH, done) {
+  onImage = { maxW, maxH, done };
+  $("imageFile").value = "";
+  $("imageFile").click();
+}
+$("imageFile").addEventListener("change", async e => {
+  const file = e.target.files[0], job = onImage;
+  if (!file || !job) return;
+  let src;
+  try { src = await shrink(file, job.maxW, job.maxH); }
+  catch { alert(`"${file.name}" could not be read as an image. Try a PNG, JPG or SVG file.`); return; }
+  job.done(src);
+});
+// Shrinks big images so saved lineups stay small. Transparency is kept.
+async function shrink(file, maxW, maxH) {
+  const url = URL.createObjectURL(file);
+  try {
+    const i = new Image();
+    i.src = url;
+    await i.decode();
+    const w = i.naturalWidth || maxW, h = i.naturalHeight || maxH;
+    let scale = Math.min(maxW / w, maxH / h);
+    if (file.type !== "image/svg+xml") scale = Math.min(1, scale);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    const g = c.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(i, 0, 0, c.width, c.height);
+    return c.toDataURL("image/png");
+  } finally { URL.revokeObjectURL(url); }
+}
+$("headerLogo").addEventListener("click", () => pickImage(1000, 200, src => {
+  state.headerLogo = src; changed(); drawSettings(); drawPages();
+}));
+$("resetHeader").addEventListener("click", () => {
+  state.headerLogo = ""; changed(); drawSettings(); drawPages(); $("headerLogo").focus();
+});
+
+/* ---------- paste list ---------- */
+function parseList(text) {
+  const channels = [], skipped = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let num, name, m;
+    if (line.includes("\t")) {                                  // Excel columns
+      const parts = line.split("\t").map(s => s.trim()).filter(Boolean);
+      const n = parts.findIndex(s => /^\d+(\.\d+)?$/.test(s));
+      if (n >= 0) { num = parts[n]; name = parts[n + 1] || parts[n - 1]; }
+    } else if ((m = line.match(/^"?(\d+(?:\.\d+)?)"?(?:\s*[,;|:]\s*|\s+-\s+|\.\s+|\s+)(.+)$/))) {
+      num = m[1]; name = m[2];                                  // 3 KREX - CBS   or   3,KREX - CBS
+    } else if ((m = line.match(/^(.+?)\s*[,;|]\s*"?(\d+(?:\.\d+)?)"?$/))) {
+      num = m[2]; name = m[1];                                  // KREX - CBS, 3
+    }
+    if (!num || !name) { skipped.push(line); continue; }
+    name = name.trim().replace(/^"(.*)"$/, "$1").replace(/""/g, '"');
+    channels.push({ num, name, logo: "" });
+  }
+  return { channels, skipped };
+}
+function finishPaste(replace) {
+  const { channels, skipped } = parseList($("pasteText").value);
+  if (!channels.length) {
+    $("pasteMsg").textContent = "No channels found. Each line needs a number and a name, like: 3 KREX - CBS";
+    return;
+  }
+  // Reuse logos already uploaded for channels with the same name.
+  const logos = new Map(state.channels.filter(c => c.logo && key(c.name)).map(c => [key(c.name), c.logo]));
+  channels.forEach(c => c.logo = logos.get(key(c.name)) || "");
+  state.channels = replace ? channels : state.channels.concat(channels);
+  changed(); drawList(); drawPages();
+  if (skipped.length) {
+    // Leave only the problem lines so they can be fixed and added.
+    $("pasteText").value = skipped.join("\n");
+    $("pasteMsg").textContent = `Added ${plural(channels.length, "channel")}. The lines above were not understood: fix them and choose Add to list, or Cancel to skip them.`;
+  } else $("pasteDlg").close();
+}
+$("paste").addEventListener("click", () => {
+  $("pasteText").value = ""; $("pasteMsg").textContent = "";
+  $("pasteDlg").showModal(); $("pasteText").focus();
+});
+$("pasteCancel").addEventListener("click", () => $("pasteDlg").close());
+$("pasteAdd").addEventListener("click", () => finishPaste(false));
+$("pasteReplace").addEventListener("click", () => finishPaste(true));
+
+/* ---------- save and open ---------- */
+const fileName = () => (state.address.trim() || "channel lineup").replace(/[\\/:*?"<>|]+/g, " ").slice(0, 80).trim();
+
+$("save").addEventListener("click", () => {
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
+  a.download = `${fileName()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  dirty = false;
+});
+$("open").addEventListener("click", () => {
+  if (dirty && !confirm("You have unsaved changes. Open another lineup anyway?")) return;
+  $("lineupFile").value = "";
+  $("lineupFile").click();
+});
+$("lineupFile").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    if (!Array.isArray(d.channels)) throw new Error("not a lineup");
+    const text = v => v == null ? "" : String(v);
+    const image = v => /^data:image\//.test(v) ? v : "";
+    state = {
+      title: text(d.title), address: text(d.address), headerLogo: image(d.headerLogo), cols: d.cols === 3 ? 3 : 2,
+      channels: d.channels.map(c => ({ num: text(c.num), name: text(c.name), logo: image(c.logo) }))
+    };
+  } catch { alert(`"${file.name}" is not a saved lineup.`); return; }
+  dirty = false;
+  drawAll();
+});
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+
+/* ---------- print ---------- */
+// The browser suggests the page title as the PDF file name.
+const appTitle = document.title;
+addEventListener("beforeprint", () => document.title = fileName());
+addEventListener("afterprint", () => document.title = appTitle);
+$("print").addEventListener("click", () => print());
+
+drawAll();
+</script>
+</body>
+</html>
