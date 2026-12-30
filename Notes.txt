@@ -1,10 +1,33 @@
-=LET(
-names,SORT(UNIQUE(FILTER(Sheet2!A2:A50000,Sheet2!A2:A50000<>""))),
-HSTACK(
-names,
-COUNTIFS(Sheet2!A:A,names,Sheet2!B:B,"Closed"),
-COUNTIFS(Sheet2!A:A,names,Sheet2!B:B,"Customer Contact 1"),
-COUNTIFS(Sheet2!A:A,names,Sheet2!B:B,"Customer Contact 2"),
-COUNTIFS(Sheet2!A:A,names,Sheet2!B:B,"Customer Contact 3"),
-COUNTIFS(Sheet2!A:A,names,Sheet2!B:B,"Open")
-))
+#Requires AutoHotkey v2.0
+#Include UIA.ahk
+#Include UIA_Browser.ahk
+
+; settings.ini:
+; [Settings]
+; Browser=Chrome      (or Edge)
+
+F1:: {
+    try
+        MsgBox GetBrowserUrl(IniRead("settings.ini", "Settings", "Browser", "Chrome"))
+    catch Error as e
+        MsgBox "Couldn't get the URL: " e.Message
+}
+
+GetBrowserUrl(browser) {
+    static exes := Map("Chrome", "chrome.exe", "Edge", "msedge.exe")
+    if !exes.Has(browser)
+        throw ValueError("Unknown browser setting", -1, browser)
+
+    ; The class filters out most of the browser's helper windows
+    hwnd := WinExist("ahk_class Chrome_WidgetWin_1 ahk_exe " exes[browser])
+    if !hwnd
+        throw TargetError(browser " is not open", -1)
+
+    ; The page can't be read reliably while the window is minimized
+    if WinGetMinMax(hwnd) = -1 {
+        WinActivate hwnd
+        WinWaitActive hwnd,, 2
+    }
+
+    return UIA_Browser("ahk_id " hwnd).GetCurrentURL()
+}
