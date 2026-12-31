@@ -20,6 +20,8 @@
  *   app.Account(row)             a row's account number
  *   app.Status(row)              a row's status
  *   app.IsOpen(row)              true if the row still needs doing
+ *   app.Checked()                the row numbers of every ticked row, as an Array
+ *   app.RemoveRow(row)           take a row off the list (the file is not changed)
  *   app.List                     the ListView (app.List.GetCount() = number of rows)
  *   app.LoadFile(path)           replace the list with another file
  *   app.Web['Remedy']            the Remedy browser (a WebManip, so .Click, .SetValue, .GetText ... work)
@@ -43,7 +45,7 @@ TABS := [
 ACCOUNT_FILE := ''
 
 ; ---- Button captions, top to bottom. Add or remove as you like. ----
-BUTTONS := ['Test list', 'Stop', 'Button 3', 'Button 4', 'Button 5',
+BUTTONS := ['Test list', 'Stop', 'Remove closed', 'Mark closed', 'Mark error',
 	'Button 6', 'Button 7', 'Button 8', 'Button 9', 'Button 10']
 
 app := StatusApp(TABS, BUTTONS)
@@ -66,7 +68,10 @@ ButtonClicked(n, *) {
 	try {
 		switch n {
 		case 1: TestList(app)
-		; case 3: CloseOpenTickets(app)
+		case 3: RemoveClosed(app)
+		case 4: MarkChecked(app, 'closed')
+		case 5: MarkChecked(app, 'error')
+		; case 6: CloseOpenTickets(app)
 		default:
 			ShowTip('Button ' n ' is not set up yet.', 1500)
 		}
@@ -97,6 +102,27 @@ TestList(app) {
 	ShowTip(shown ? 'Done: ' shown ' open.' : 'No open accounts in the list.', 2000)
 }
 
+; ---- Takes closed accounts off the list. The file keeps them, so loading it again brings them back. ----
+RemoveClosed(app) {
+	removed := 0, row := app.List.GetCount()
+	while row {   ; bottom to top, so removing a row doesn't shift the ones still to check
+		if app.Status(row) = 'closed'
+			app.RemoveRow(row), removed++
+		row--
+	}
+	ShowTip(removed ? 'Removed ' removed ' closed.' : 'No closed accounts in the list.', 2000)
+}
+
+; ---- Sets the status of every ticked row, in the list and in the file, and unticks it. ----
+MarkChecked(app, status) {
+	rows := app.Checked()
+	for row in rows {
+		app.SetStatus(row, status)
+		app.List.Modify(row, '-Check')
+	}
+	ShowTip(rows.Length ? 'Marked ' rows.Length ' as ' status '.' : 'Tick some accounts first.', 2000)
+}
+
 /* ---- Pattern for the real thing: same loop, but saves how each ticket went.
 CloseOpenTickets(app) {
 	loop app.List.GetCount() {
@@ -119,7 +145,7 @@ CloseOpenTickets(app) {
 ; ---- Runs when you right-click the list. Selects the row and shows its account and status in a tooltip. ----
 RowRightClicked(lv, item, isRightClick, x, y) {
 	row := lv.GetNext()
-	if isRightClick {   ; use the row under the mouse
+	if isRightClick {   ; use the row under the mouse: a right-click on a checkbox doesn't select its row
 		ht := Buffer(24, 0), NumPut('int', x, 'int', y, ht)
 		DllCall('MapWindowPoints', 'ptr', lv.Gui.Hwnd, 'ptr', lv.Hwnd, 'ptr', ht, 'uint', 1)
 		row := SendMessage(0x1012, 0, ht, lv) << 32 >> 32   ; LVM_HITTEST: -1 = empty part of the list
@@ -151,7 +177,7 @@ class StatusApp {
 		; left: load button + list
 		this.loadBtn := g.Add('Button', '', 'Load file')
 		this.loadBtn.OnEvent('Click', (*) => this.ChooseFile())
-		this.List := g.Add('ListView', 'Grid -Multi NoSort NoSortHdr', ['Account', 'Status'])
+		this.List := g.Add('ListView', 'Checked Grid -Multi NoSort NoSortHdr', ['Account', 'Status'])
 		this.stop := false   ; set by the Stop button; loops check it
 		this.file := '', this.lineOf := []   ; the loaded file, and which of its lines each row came from
 		this.List.OnEvent('ContextMenu', RowRightClicked)
@@ -206,6 +232,20 @@ class StatusApp {
 	Account(row) => this.List.GetText(row, 1)
 	Status(row) => this.List.GetText(row, 2)
 	IsOpen(row) => this.Status(row) = 'open'
+
+	/** The row numbers of every ticked row, top to bottom. */
+	Checked() {
+		out := [], row := 0
+		while row := this.List.GetNext(row, 'Checked')
+			out.Push(row)
+		return out
+	}
+
+	/** Takes a row off the list. The file is not changed. */
+	RemoveRow(row) {
+		this.List.Delete(row)
+		this.lineOf.RemoveAt(row)
+	}
 
 	/** The "Load file" button: choose a text file, then load it. */
 	ChooseFile() {
