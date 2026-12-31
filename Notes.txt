@@ -43,7 +43,7 @@ TABS := [
 ACCOUNT_FILE := ''
 
 ; ---- Button captions, top to bottom. Add or remove as you like. ----
-BUTTONS := ['Test list', 'Button 2', 'Button 3', 'Button 4', 'Button 5',
+BUTTONS := ['Test list', 'Stop', 'Button 3', 'Button 4', 'Button 5',
 	'Button 6', 'Button 7', 'Button 8', 'Button 9', 'Button 10']
 
 app := StatusApp(TABS, BUTTONS)
@@ -53,14 +53,20 @@ if ACCOUNT_FILE != ''
 ; ---- What each button does. n = button number (1 = top). ----
 ButtonClicked(n, *) {
 	static running := false
+	if n = 2 {   ; Stop: works while another button is running
+		app.stop := true
+		if !running
+			ShowTip('Nothing is running.', 1500)
+		return
+	}
 	if running   ; one button at a time, so two runs can't work on the same accounts
 		return ShowTip('Still busy with the last button.', 1500)
-	running := true
+	running := true, app.stop := false
 	app.loadBtn.Enabled := false   ; the rows must not change while a button works through them
 	try {
 		switch n {
 		case 1: TestList(app)
-		; case 2: CloseOpenTickets(app)
+		; case 3: CloseOpenTickets(app)
 		default:
 			ShowTip('Button ' n ' is not set up yet.', 1500)
 		}
@@ -82,7 +88,11 @@ TestList(app) {
 		app.List.Modify(row, 'Select Focus Vis')
 		ShowTip(app.Account(row) ' - ' app.Status(row), 3000)
 		shown++
-		Sleep(1000)
+		loop 20   ; wait 1 second, in short steps so Stop works right away
+			if !app.stop
+				Sleep(50)
+		if app.stop
+			return ShowTip('Stopped after ' app.Account(row) '.', 2000)
 	}
 	ShowTip(shown ? 'Done: ' shown ' open.' : 'No open accounts in the list.', 2000)
 }
@@ -100,6 +110,8 @@ CloseOpenTickets(app) {
 		} catch
 			result := 'error'
 		app.SetStatus(row, result)
+		if app.stop   ; Stop was pressed: finish this ticket first, then stop
+			return ShowTip('Stopped after ' app.Account(row) '.', 2000)
 	}
 }
 */
@@ -140,6 +152,7 @@ class StatusApp {
 		this.loadBtn := g.Add('Button', '', 'Load file')
 		this.loadBtn.OnEvent('Click', (*) => this.ChooseFile())
 		this.List := g.Add('ListView', 'Grid -Multi NoSort NoSortHdr', ['Account', 'Status'])
+		this.stop := false   ; set by the Stop button; loops check it
 		this.file := '', this.lineOf := []   ; the loaded file, and which of its lines each row came from
 		this.List.OnEvent('ContextMenu', RowRightClicked)
 
