@@ -1,461 +1,78 @@
-#Requires AutoHotkey v2.0 64-bit
+#Requires AutoHotkey v2.0
 #SingleInstance Force
-#Include %A_LineFile%\..\WebManipLib.ahk
-#Include %A_LineFile%\..\TicketLib.ahk        ; gather data, HTTP
-#Include *i %A_LineFile%\..\MyFunctions.ahk   ; functions exported from WebManipBuilder.ahk
 
 /************************************************************************
- * Status Tool
- *   Left:   "Load file" button + a list of account numbers and their status, read from a text file
- *   Middle: tabs, each holding its own browser
- *   Right:  buttons you set up in ButtonClicked() below
- *
- * The text file has one account per line. When a status is set, it is saved on that account's line:
- *   123456            no status yet, shown as "open"
- *   123457,closed
- *   123458,error
- *
- * Useful bits for your own code:
- *   app.SetStatus(row, 'closed') set a row's status in the list and in the file ('open', 'closed' or 'error')
- *   app.Account(row)             a row's account number
- *   app.Status(row)              a row's status
- *   app.IsOpen(row)              true if the row still needs doing
- *   app.Checked()                the row numbers of every ticked row, as an Array
- *   app.RemoveRow(row)           take a row off the list (the file is not changed)
- *   app.List                     the ListView (app.List.GetCount() = number of rows)
- *   app.LoadFile(path)           replace the list with another file
- *   app.Web['Remedy']            the Remedy browser (a WebManip, so .Click, .SetValue, .GetText ... work)
- *   app.Current                  the browser on the tab that is showing
- *   app.ShowTab('AOS')           switch tab by name or number
- *   app.AddTab('Name ✕', url)    open a temporary tab; app.RemoveTab(wm) closes it
- *
- * Pop-ups (like sign-in windows) open in an extra "Pop-up ✕" tab and close by themselves
- * when the site is done with them. Right-click a pop-up tab to close it yourself.
+ * Clip Parser
+ *   Copy the long list (agent names, account numbers, order numbers), then press "Parse clipboard".
+ *   Every 16-digit number starting with 8 is put on one line with the number below it:
+ *     8123456789012345-1234567
+ *   Agent names and everything else are left out. "Copy result" puts the lines on the clipboard.
  ***********************************************************************/
 
-; ---- Tabs: name and start page (leave url '' for a blank page) ----
-TABS := [
-	{name: 'Remedy', url: ''},
-	{name: 'AOS',    url: ''},
-	{name: 'Sat',    url: ''},
-	{name: 'Scope',  url: ''},
-]
+SEPARATOR := '-'   ; what goes between the two numbers, e.g. ' - ' for spaces around it
 
-; ---- Text file loaded at startup, e.g. 'C:\Data\accounts.txt'. '' = wait for the button. ----
-ACCOUNT_FILE := ''
+parser := Gui('+Resize +MinSize300x250', 'Clip Parser')
+parser.SetFont('s9', 'Segoe UI')
+parseBtn := parser.Add('Button', 'x8 y8 w140 h28 Default', 'Parse clipboard')
+parseBtn.OnEvent('Click', (*) => ParseClipboard())
+copyBtn := parser.Add('Button', 'x156 y8 w140 h28', 'Copy result')
+copyBtn.OnEvent('Click', (*) => CopyResult())
+resultBox := parser.Add('Edit', 'x8 y44 w364 h380 Multi -Wrap HScroll')
+info := parser.Add('Text', 'x8 y430 w364 h34', 'Copy the list, then press Parse clipboard.')
+parser.OnEvent('Size', Resized)
+parser.OnEvent('Close', (*) => ExitApp())
+parser.Show('w380 h470')
 
-; ---- Button captions, top to bottom. Add or remove as you like. ----
-BUTTONS := ['Test list', 'Stop', 'Remove closed', 'Mark closed', 'Mark error',
-	'Button 6', 'Button 7', 'Button 8', 'Button 9', 'Button 10']
+ParseClipboard() {
+	r := ParsePairs(A_Clipboard)
+	text := ''
+	for line in r.lines
+		text .= (A_Index > 1 ? '`r`n' : '') line
+	resultBox.Value := text
+	msg := r.lines.Length ' found.'
+	if r.missing.Length {
+		msg .= ' ' r.missing.Length ' left out, no number below: '
+		for account in r.missing
+			msg .= (A_Index > 1 ? ', ' : '') account
+	}
+	info.Value := msg
+}
 
-app := StatusApp(TABS, BUTTONS)
-if ACCOUNT_FILE != ''
-	app.TryLoad(ACCOUNT_FILE)
+CopyResult() {
+	if resultBox.Value = ''
+		return info.Value := 'Nothing to copy yet.'
+	A_Clipboard := StrReplace(resultBox.Value, '`n', '`r`n')
+	info.Value := 'Copied.'
+}
 
-; ---- What each button does. n = button number (1 = top). ----
-ButtonClicked(n, *) {
-	static running := false
-	if n = 2 {   ; Stop: works while another button is running
-		app.stop := true
-		if !running
-			ShowTip('Nothing is running.', 1500)
+/**
+ * Finds each 16-digit number starting with 8 and the number on the next line that isn't blank.
+ * Returns {lines, missing}: missing = accounts followed by a name, another account, or nothing.
+ */
+ParsePairs(text) {
+	lines := [], missing := [], account := ''
+	for line in StrSplit(text, '`n', '`r') {
+		if Trim(line, ' `t' Chr(160)) = ''
+			continue
+		isAccount := RegExMatch(line, '(?<!\d)8\d{15}(?!\d)', &acc)
+		if account != '' {
+			; the number may have letters or dashes in it, like WO-12345
+			if !isAccount && RegExMatch(line, '[A-Za-z0-9][A-Za-z0-9-]*', &num, RegExMatch(line, '[A-Za-z0-9-]*\d') || StrLen(line) + 1)
+				lines.Push(account SEPARATOR RTrim(num[], '-'))
+			else
+				missing.Push(account)
+		}
+		account := isAccount ? acc[] : ''
+	}
+	if account != ''
+		missing.Push(account)
+	return {lines: lines, missing: missing}
+}
+
+Resized(g, minMax, w, h) {
+	if minMax = -1
 		return
-	}
-	if running   ; one button at a time, so two runs can't work on the same accounts
-		return ShowTip('Still busy with the last button.', 1500)
-	running := true, app.stop := false
-	app.loadBtn.Enabled := false   ; the rows must not change while a button works through them
-	try {
-		switch n {
-		case 1: TestList(app)
-		case 3: RemoveClosed(app)
-		case 4: MarkChecked(app, 'closed')
-		case 5: MarkChecked(app, 'error')
-		; case 6: CloseOpenTickets(app)
-		default:
-			ShowTip('Button ' n ' is not set up yet.', 1500)
-		}
-	} catch as e
-		MsgBox('Button ' n ' stopped:`n`n' e.Message, 'Status Tool', 'Icon!')
-	finally {
-		running := false
-		app.loadBtn.Enabled := true
-	}
-}
-
-; ---- Test: shows each open account and its status in a tooltip, one after the other. Changes nothing. ----
-TestList(app) {
-	shown := 0
-	loop app.List.GetCount() {
-		row := A_Index
-		if !app.IsOpen(row)
-			continue
-		app.List.Modify(row, 'Select Focus Vis')
-		ShowTip(app.Account(row) ' - ' app.Status(row), 3000)
-		shown++
-		loop 20   ; wait 1 second, in short steps so Stop works right away
-			if !app.stop
-				Sleep(50)
-		if app.stop
-			return ShowTip('Stopped after ' app.Account(row) '.', 2000)
-	}
-	ShowTip(shown ? 'Done: ' shown ' open.' : 'No open accounts in the list.', 2000)
-}
-
-; ---- Takes closed accounts off the list. The file keeps them, so loading it again brings them back. ----
-RemoveClosed(app) {
-	removed := 0, row := app.List.GetCount()
-	while row {   ; bottom to top, so removing a row doesn't shift the ones still to check
-		if app.Status(row) = 'closed'
-			app.RemoveRow(row), removed++
-		row--
-	}
-	ShowTip(removed ? 'Removed ' removed ' closed.' : 'No closed accounts in the list.', 2000)
-}
-
-; ---- Sets the status of every ticked row, in the list and in the file, and unticks it. ----
-MarkChecked(app, status) {
-	rows := app.Checked()
-	for row in rows {
-		app.SetStatus(row, status)
-		app.List.Modify(row, '-Check')
-	}
-	ShowTip(rows.Length ? 'Marked ' rows.Length ' as ' status '.' : 'Tick some accounts first.', 2000)
-}
-
-/* ---- Pattern for the real thing: same loop, but saves how each ticket went.
-CloseOpenTickets(app) {
-	loop app.List.GetCount() {
-		row := A_Index
-		if !app.IsOpen(row)
-			continue
-		result := 'closed'
-		try {
-			app.Web['Remedy'].SetValue('#search', app.Account(row))
-			; ... the rest of the ticket's steps
-		} catch
-			result := 'error'
-		app.SetStatus(row, result)
-		if app.stop   ; Stop was pressed: finish this ticket first, then stop
-			return ShowTip('Stopped after ' app.Account(row) '.', 2000)
-	}
-}
-*/
-
-; ---- Runs when you right-click the list. Selects the row and shows its account and status in a tooltip. ----
-RowRightClicked(lv, item, isRightClick, x, y) {
-	row := lv.GetNext()
-	if isRightClick {   ; use the row under the mouse: a right-click on a checkbox doesn't select its row
-		ht := Buffer(24, 0), NumPut('int', x, 'int', y, ht)
-		DllCall('MapWindowPoints', 'ptr', lv.Gui.Hwnd, 'ptr', lv.Hwnd, 'ptr', ht, 'uint', 1)
-		row := SendMessage(0x1012, 0, ht, lv) << 32 >> 32   ; LVM_HITTEST: -1 = empty part of the list
-		row += 1
-	}
-	if !row
-		return ToolTip()
-	lv.Modify(row, 'Select Focus')
-	ShowTip(app.Account(row) ' - ' app.Status(row), 5000)
-}
-
-/** Shows a tooltip at the mouse and hides it after ms. */
-ShowTip(text, ms) {
-	static hide := () => ToolTip()   ; one timer, so a new tooltip restarts the countdown
-	ToolTip(text)
-	SetTimer(hide, -ms)
-}
-
-
-class StatusApp {
-	__New(tabs, buttons) {
-		this.S := (n) => Round(n * A_ScreenDPI / 96)
-		S := this.S
-		g := this.gui := Gui('+Resize -DPIScale +MinSize' S(900) 'x' S(520), 'Status Tool')
-		g.SetFont('s9', 'Segoe UI')
-		g.OnEvent('Close', (*) => ExitApp())
-		g.OnEvent('Size', (gui, minMax, w, h) => minMax != -1 && this.Layout(w, h))
-
-		; left: load button + list
-		this.loadBtn := g.Add('Button', '', 'Load file')
-		this.loadBtn.OnEvent('Click', (*) => this.ChooseFile())
-		this.List := g.Add('ListView', 'Checked Grid -Multi NoSort NoSortHdr', ['Account', 'Status'])
-		this.stop := false   ; set by the Stop button; loops check it
-		this.file := '', this.lineOf := []   ; the loaded file, and which of its lines each row came from
-		this.List.OnEvent('ContextMenu', RowRightClicked)
-
-		; middle: tabs (the browsers sit on top of the tab's page area)
-		this.names := []
-		for t in tabs
-			this.names.Push(t.name)
-		this.tab := g.Add('Tab3', '', this.names)
-		this.tab.UseTab()
-		this.tab.OnEvent('Change', (*) => this.ShowTab(this.tab.Value))
-		this.tab.OnEvent('ContextMenu', ObjBindMethod(this, '_TabRightClick'))   ; right-click a pop-up tab to close it
-
-		; address bar under the tabs; it always works on the tab that is showing
-		this.navBack := g.Add('Button', '', '◀')
-		this.navBack.OnEvent('Click', (*) => this.Current.Back())
-		this.navFwd := g.Add('Button', '', '▶')
-		this.navFwd.OnEvent('Click', (*) => this.Current.Forward())
-		this.navReload := g.Add('Button', '', '⟳')
-		this.navReload.OnEvent('Click', (*) => this.Current.Reload())
-		this.urlBox := g.Add('Edit', '')
-		this.navGo := g.Add('Button', 'Default', 'Go')   ; Default = Enter in the address box presses Go
-		this.navGo.OnEvent('Click', (*) => this.GoUrl())
-
-		; right: buttons
-		this.buttons := []
-		for i, cap in buttons {
-			b := g.Add('Button', '', cap)
-			b.OnEvent('Click', ButtonClicked.Bind(i))
-			this.buttons.Push(b)
-		}
-
-		g.Show('w' S(1500) ' h' S(850))
-
-		; one browser per tab (all share logins/cookies with the builder)
-		this.Web := Map(), this.Web.CaseSense := false
-		this.views := []
-		for n, t in tabs {
-			wm := WebManip(g.Hwnd, t.url != '' ? {url: t.url} : {})
-			wm.OnNavigated := ObjBindMethod(this, '_UrlChanged', wm)
-			wm.OnPopup := ObjBindMethod(this, '_AddPopup')
-			this.Web[t.name] := wm
-			this.views.Push(wm)
-		}
-		g.GetClientPos(, , &w, &h)
-		this.Layout(w, h)
-		this.ShowTab(1)
-	}
-
-	; ---- the list
-
-	Account(row) => this.List.GetText(row, 1)
-	Status(row) => this.List.GetText(row, 2)
-	IsOpen(row) => this.Status(row) = 'open'
-
-	/** The row numbers of every ticked row, top to bottom. */
-	Checked() {
-		out := [], row := 0
-		while row := this.List.GetNext(row, 'Checked')
-			out.Push(row)
-		return out
-	}
-
-	/** Takes a row off the list. The file is not changed. */
-	RemoveRow(row) {
-		this.List.Delete(row)
-		this.lineOf.RemoveAt(row)
-	}
-
-	/** The "Load file" button: choose a text file, then load it. */
-	ChooseFile() {
-		this.gui.Opt('+OwnDialogs')
-		path := FileSelect(1, this.file, 'Choose the account list', 'Text files (*.txt; *.csv)')
-		if path != ''
-			this.TryLoad(path)
-	}
-
-	/** LoadFile, but shows a message instead of throwing. */
-	TryLoad(path) {
-		try this.LoadFile(path)
-		catch as e
-			MsgBox('Could not load ' path ':`n`n' e.Message, 'Status Tool', 'Icon!')
-	}
-
-	/** Replaces the list with a file's accounts, line by line (blank lines are skipped). Returns the row count. */
-	LoadFile(path) {
-		lines := StatusApp._ReadLines(path)   ; first, so the list is left alone if the file can't be read
-		lv := this.List
-		lv.Opt('-Redraw')
-		lv.Delete()
-		this.file := path, this.lineOf := []
-		for n, line in lines {
-			p := StatusApp._ParseLine(line)
-			if p.account = ''
-				continue
-			lv.Add(, p.account, p.status)
-			this.lineOf.Push(n)
-		}
-		lv.Opt('+Redraw')
-		this._FitColumns()
-		return lv.GetCount()
-	}
-
-	/** Sets a row's status in the file and in the list. Throws, changing neither, if the file can't be saved. */
-	SetStatus(row, status) {
-		status := StrLower(Trim(status))
-		if status != 'open' && status != 'closed' && status != 'error'
-			throw ValueError('Status must be open, closed or error.', -1, status)
-		account := this.Account(row), n := this.lineOf[row]
-		; read the file again so edits made to it since loading are kept
-		lines := StatusApp._ReadLines(this.file, &enc)
-		if n > lines.Length || StatusApp._ParseLine(lines[n]).account !== account
-			throw Error('The file was changed: line ' n ' is no longer account ' account '. Load it again.', -1)
-		lines[n] := account ',' status (SubStr(lines[n], -1) = '`r' ? '`r' : '')
-		StatusApp._WriteLines(this.file, lines, enc)
-		this.List.Modify(row, 'Col2', status)
-	}
-
-	; 'account' or 'account,status' (a tab works too) -> {account, status}
-	static _ParseLine(line) {
-		RegExMatch(line, '^([^,\t]*)(?:[,\t](.*))?', &m)
-		status := StrLower(Trim(m[2], ' `t`r'))
-		return {account: Trim(m[1], ' `r'), status: status = '' ? 'open' : status}
-	}
-
-	; Lines keep their `r, so the file's line endings survive being written back.
-	static _ReadLines(path, &enc := '') {
-		f := FileOpen(path, 'r', 'UTF-8')
-		enc := f.Encoding (f.Pos ? '' : '-RAW')   ; Pos 0 = no byte order mark, so don't add one when saving
-		text := f.Read()
-		f.Close()
-		return StrSplit(text, '`n')
-	}
-
-	; Writes a copy, then swaps it in, so a crash can't leave a half-written list.
-	static _WriteLines(path, lines, enc) {
-		text := ''
-		for i, line in lines
-			text .= (i > 1 ? '`n' : '') line
-		tmp := path '.tmp'
-		f := FileOpen(tmp, 'w', enc)
-		f.Write(text)
-		f.Close()
-		FileMove(tmp, path, true)
-	}
-
-	_FitColumns() {   ; Account fills whatever Status leaves (minus the scroll bar)
-		S := this.S, rc := Buffer(16), statusW := S(90)
-		DllCall('GetClientRect', 'ptr', this.List.Hwnd, 'ptr', rc)
-		this.List.ModifyCol(1, NumGet(rc, 8, 'int') - statusW)
-		this.List.ModifyCol(2, statusW)
-	}
-
-	; ---- the tabs
-
-	Current => this.views[this.tab.Value]
-
-	ShowTab(which) {
-		i := which
-		if !IsInteger(which)
-			for n, name in this.names
-				if name = which
-					i := n
-		this.tab.Value := i
-		for n, wm in this.views
-			wm.ctrl.IsVisible := (n = i)
-		this._UrlChanged(this.views[i])
-	}
-
-	; ---- temporary tabs: pop-ups (e.g. sign-in windows) and tabs opened from code.
-	; They sit after the fixed tabs, close when the page closes itself, or on right-click.
-
-	/** Opens a temporary tab and returns its browser. Close it with RemoveTab(). */
-	AddTab(name := 'Tab ✕', url := '') {
-		wm := WebManip(this.gui.Hwnd, {env: this.views[1].env, hidden: true})
-		this._AddTemp(wm, name)
-		if url != ''
-			wm.Navigate(url, false)
-		return wm
-	}
-
-	/** Closes a temporary tab. If it was showing, goes back to the tab you were on before. */
-	RemoveTab(wm) {
-		cur := this.Current, found := false
-		for i, v in this.views
-			if v = wm && i > this.Web.Count {
-				this.views.RemoveAt(i), this.names.RemoveAt(i)
-				this.tab.Delete(i)
-				found := true
-				break
-			}
-		wm.Close()
-		if !found
-			return
-		target := cur = wm ? wm.returnTo : cur, back := 1
-		for i, v in this.views
-			if v = target
-				back := i
-		this.ShowTab(back)
-	}
-
-	_AddPopup(pop) => this._AddTemp(pop, 'Pop-up ✕')
-
-	_AddTemp(wm, name) {
-		wm.returnTo := this.Current
-		wm.OnNavigated := ObjBindMethod(this, '_UrlChanged', wm)
-		wm.OnPopup := ObjBindMethod(this, '_AddPopup')
-		wm.OnClosed := ObjBindMethod(this, 'RemoveTab')
-		this.views.Push(wm), this.names.Push(name)
-		this.tab.Add([name])
-		if this.HasOwnProp('webRect')
-			wm.SetBounds(this.webRect*)
-		this.ShowTab(this.views.Length)
-	}
-
-	_TabRightClick(tab, item, isRightClick, x, y) {
-		tab.GetPos(&tx, &ty)
-		ht := Buffer(12, 0), NumPut('int', x - tx, 'int', y - ty, ht)
-		i := SendMessage(0x130D, 0, ht, tab) + 1   ; TCM_HITTEST: which tab was clicked
-		if i > this.Web.Count && i <= this.views.Length   ; temporary tabs come after the fixed ones
-			this.RemoveTab(this.views[i])
-	}
-
-	GoUrl() {
-		; Enter pressed in the list also lands here: ignore it
-		f := this.gui.FocusedCtrl
-		if f && f != this.urlBox && f != this.navGo
-			return
-		url := Trim(this.urlBox.Value)
-		if url != ''
-			try this.Current.Navigate(url, false)
-			catch as e
-				MsgBox('Could not open that address:`n`n' e.Message, 'Status Tool', 'Icon!')
-	}
-
-	_UrlChanged(wm) {   ; a tab's page changed: update the address box if that tab is showing
-		if !wm.closed && wm = this.Current {
-			url := wm.Url
-			this.urlBox.Value := url = 'about:blank' ? '' : url
-		}
-	}
-
-	Layout(w, h) {
-		S := this.S, m := S(8), leftW := S(340), rightW := S(130), gap := S(6), bh := S(30)
-
-		; left: load button, list below it
-		this.loadBtn.Move(m, m, leftW, bh)
-		ly := m + bh + gap
-		this.List.Move(m, ly, leftW, h - m - ly)
-		this._FitColumns()
-
-		; right buttons
-		bx := w - m - rightW, by := m
-		for b in this.buttons
-			b.Move(bx, by, rightW, bh), by += bh + gap
-
-		; middle tabs
-		; the tab control is only the strip of tab headers; the browser fills the space below it
-		tx := m + leftW + m, tw := bx - m - tx
-		rc := Buffer(16), NumPut('int', 0, 'int', 0, 'int', tw, 'int', S(200), rc)
-		SendMessage(0x1328, 0, rc, this.tab)   ; TCM_ADJUSTRECT: how tall the header strip is
-		stripH := NumGet(rc, 4, 'int')
-		this.tab.Move(tx, m, tw, stripH)
-		ny := m + stripH + S(4), nh := S(26), nb := S(32), goW := S(44)
-		this.navBack.Move(tx, ny, nb, nh)
-		this.navFwd.Move(tx + nb + S(2), ny, nb, nh)
-		this.navReload.Move(tx + 2 * (nb + S(2)), ny, nb, nh)
-		ux := tx + 3 * (nb + S(2)) + S(4)
-		this.urlBox.Move(ux, ny + S(1), tw - (ux - tx) - goW - S(4), nh - S(2))
-		this.navGo.Move(tx + tw - goW, ny, goW, nh)
-		wy := ny + nh + S(4)
-		this.webRect := [tx, wy, tw, h - m - wy]
-		if this.HasOwnProp('views')
-			for wm in this.views
-				wm.SetBounds(this.webRect*)
-
-		; repaint the whole window and every control so nothing is left half-drawn
-		; RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW
-		DllCall('RedrawWindow', 'ptr', this.gui.Hwnd, 'ptr', 0, 'ptr', 0, 'uint', 0x1 | 0x4 | 0x80 | 0x100)
-	}
+	resultBox.Move(, , w - 16, h - 90)
+	info.Move(, h - 40, w - 16)
+	info.Redraw()
 }
